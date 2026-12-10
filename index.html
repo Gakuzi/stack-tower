@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#07070d">
+<meta name="description" content="СТАК — башня на ловкость. Один тап, бесконечная высота.">
+<title>СТАК — башня</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #07070d; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #fff; user-select: none; -webkit-user-select: none;
+    touch-action: none; overscroll-behavior: none;
+  }
+  #c { display: block; width: 100%; height: 100%; }
+
+  .hud {
+    position: fixed; top: 0; left: 0; right: 0;
+    padding: calc(16px + env(safe-area-inset-top)) 20px 0;
+    display: flex; justify-content: space-between; align-items: flex-start;
+    pointer-events: none; z-index: 2;
+  }
+  .lbl {
+    font-size: 10px; letter-spacing: .18em; text-transform: uppercase;
+    color: #5c5c74; font-weight: 600; margin-bottom: 2px;
+  }
+  .val { font-size: 32px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+  .right { text-align: right; }
+  .right .val { font-size: 20px; color: #8d8da6; font-weight: 500; }
+
+  #combo {
+    position: fixed; left: 0; right: 0; top: calc(74px + env(safe-area-inset-top));
+    text-align: center; font-size: 13px; font-weight: 600; letter-spacing: .08em;
+    color: #5ad1ff; text-transform: uppercase; z-index: 2; pointer-events: none;
+    transition: opacity .2s ease;
+  }
+
+  #hint {
+    position: fixed; left: 0; right: 0; bottom: calc(46px + env(safe-area-inset-bottom));
+    text-align: center; font-size: 14px; color: #6f6f88; z-index: 2;
+    pointer-events: none; transition: opacity .35s ease, transform .35s ease;
+  }
+  #hint.hide { opacity: 0; transform: translateY(6px); }
+
+  #over {
+    position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 0;
+    background: rgba(6,6,12,.82); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+    opacity: 0; pointer-events: none; transition: opacity .22s ease;
+    padding: 24px;
+  }
+  #over.show { opacity: 1; pointer-events: auto; }
+  #over .cap { font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: #6f6f88; margin-bottom: 10px; }
+  #overScore { font-size: 76px; font-weight: 700; line-height: 1; letter-spacing: -.04em; margin-bottom: 6px; }
+  #over .rec { font-size: 14px; color: #8d8da6; margin-bottom: 34px; }
+  #over .rec b { color: #5ad1ff; font-weight: 600; }
+  .btn {
+    display: block; width: 100%; max-width: 260px; padding: 17px 24px; margin: 0 0 12px;
+    border: 0; border-radius: 16px; font-size: 16px; font-weight: 600; font-family: inherit;
+    color: #04121a; background: #5ad1ff; cursor: pointer;
+    transition: transform .12s ease, opacity .12s ease;
+  }
+  .btn:active { transform: scale(.97); }
+  .btn.ghost { background: rgba(255,255,255,.08); color: #e6e6f0; }
+  .btn.ghost:active { opacity: .7; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="hud">
+  <div><div class="lbl">Высота</div><div class="val" id="score">0</div></div>
+  <div class="right"><div class="lbl">Рекорд</div><div class="val" id="best">0</div></div>
+</div>
+<div id="combo"></div>
+<div id="hint">тапни, чтобы поставить блок</div>
+
+<div id="over">
+  <div class="cap">башня рухнула</div>
+  <div id="overScore">0</div>
+  <div class="rec">рекорд <b id="overBest">0</b></div>
+  <button class="btn" id="again">Ещё раз</button>
+  <button class="btn ghost" id="share">Позвать друга</button>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var c = document.getElementById('c');
+  var ctx = c.getContext('2d', { alpha: false });
+  var elScore = document.getElementById('score');
+  var elBest = document.getElementById('best');
+  var elCombo = document.getElementById('combo');
+  var elOver = document.getElementById('over');
+  var elOverScore = document.getElementById('overScore');
+  var elOverBest = document.getElementById('overBest');
+  var elHint = document.getElementById('hint');
+
+  var W = 360, H = 640, DPR = 1;
+  var BH = 26, BASE_W = 240, ND = 3;
+
+  var blocks = [], cur = null;
+  var camY = 0, camTarget = 0;
+  var score = 0, best = 0, combo = 0, bestCombo = 0;
+  var over = false, started = false;
+  var dir = 1, speed = 240, speed0 = 300;
+  var debris = [], parts = [], flash = 0, shake = 0;
+
+  try { best = parseInt(localStorage.getItem('stack.best') || '0', 10) || 0; } catch (e) { best = 0; }
+  elBest.textContent = String(best);
+
+  function layout() {
+    DPR = Math.max(1, Math.min(window.devicePixelRatio || 1, 3));
+    W = Math.round(c.clientWidth || window.innerWidth);
+    H = Math.round(c.clientHeight || window.innerHeight);
+    c.width = Math.round(W * DPR);
+    c.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    BH = Math.round(Math.max(16, Math.min(30, H * 0.030)));
+    BASE_W = Math.min(W * 0.64, 260);
+    speed0 = Math.max(180, Math.min(W, 440) * 0.86);
+  }
+
+  function reset() {
+    blocks = []; debris = []; parts = [];
+    flash = 0; shake = 0; score = 0; combo = 0; bestCombo = 0;
+    over = false; started = false; dir = 1;
+    var w = Math.min(BASE_W, W * 0.64);
+    blocks.push({ x: (W - w) / 2, w: w, y: 0, hue: 190 });
+    elScore.textContent = '0';
+    elCombo.textContent = '';
+    elOver.classList.remove('show');
+    elHint.classList.remove('hide');
+    camTarget = H * 0.62;
+    camY = camTarget;
+    spawn();
+  }
+
+  function spawn() {
+    var last = blocks[blocks.length - 1];
+    var i = blocks.length;
+    dir = -dir;
+    var w = last.w;
+    speed = Math.min(speed0 * (1 + i * 0.055), speed0 * 2.4);
+    cur = {
+      x: dir > 0 ? 0 : (W - w),
+      w: w,
+      y: -i * BH,
+      i: i,
+      hue: (190 + i * 7) % 360
+    };
+  }
+
+  function rr(x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    if (ctx.roundRect) { ctx.roundRect(x, y, w, h, r); return; }
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  }
+
+  function paintBlock(x, y, w, h, hue, alpha) {
+    var g = ctx.createLinearGradient(0, y, 0, y + h);
+    g.addColorStop(0, 'hsla(' + hue + ',92%,68%,' + alpha + ')');
+    g.addColorStop(1, 'hsla(' + (hue + 16) + ',78%,44%,' + alpha + ')');
+    rr(x, y, w, h, 4);
+    ctx.fillStyle = g;
+    ctx.fill();
+    // top highlight
+    ctx.fillStyle = 'hsla(' + hue + ',100%,88%,' + (alpha * 0.55) + ')';
+    ctx.fillRect(x + 3, y + 1.5, Math.max(0, w - 6), 1.5);
+  }
+
+  function pushDebris(x, y, w, hue) {
+    if (w < 2) return;
+    debris.push({
+      x: x, y: y, w: w, hue: hue,
+      vx: (Math.random() - 0.5) * 70,
+      vy: -40 - Math.random() * 30,
+      rot: 0, rv: (Math.random() - 0.5) * 5
+    });
+  }
+
+  function burst(cx, worldY, hue) {
+    for (var k = 0; k < 16; k++) {
+      var a = Math.random() * Math.PI * 2;
+      var s = 90 + Math.random() * 220;
+      parts.push({
+        x: cx, y: worldY, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 60,
+        life: 0.45 + Math.random() * 0.35, max: 0.8, hue: hue + Math.random() * 30 - 15
+      });
+    }
+  }
+
+  function fail() {
+    over = true;
+    if (score > best) {
+      best = score;
+      try { localStorage.setItem('stack.best', String(best)); } catch (e) {}
+    }
+    elOverScore.textContent = String(score);
+    elOverBest.textContent = String(best);
+    elBest.textContent = String(best);
+    elOver.classList.add('show');
+    if (combo > bestCombo) bestCombo = combo;
+  }
+
+  function place() {
+    if (over || !cur) return;
+    if (!started) { started = true; elHint.classList.add('hide'); }
+
+    var last = blocks[blocks.length - 1];
+    var l = Math.max(cur.x, last.x);
+    var r = Math.min(cur.x + cur.w, last.x + last.w);
+    var ov = r - l;
+
+    if (ov <= 3) { fail(); return; }
+
+    var perfect = ov >= last.w - 8;
+    var nx, nw;
+
+    if (perfect) {
+      nx = last.x; nw = last.w; combo++;
+    } else {
+      combo = 0;
+      nx = l; nw = ov;
+      if (cur.x < last.x) pushDebris(cur.x, cur.y, last.x - cur.x, cur.hue);
+      else if (cur.x + cur.w > last.x + last.w) pushDebris(last.x + last.w, cur.y, (cur.x + cur.w) - (last.x + last.w), cur.hue);
+    }
+
+    var b = { x: nx, w: nw, y: cur.y, hue: cur.hue };
+    blocks.push(b);
+    score++;
+    elScore.textContent = String(score);
+
+    if (combo > 1) elCombo.textContent = '×' + combo + ' точно';
+    else elCombo.textContent = '';
+
+    if (perfect) {
+      flash = 1;
+      burst(nx + nw / 2, cur.y + BH / 2, cur.hue);
+    }
+
+    camTarget = H * 0.42 - b.y;
+
+    if (nw < 6) { fail(); return; }
+    spawn();
+  }
+
+  function update(dt) {
+    if (cur && !over) {
+      cur.x += dir * speed * dt;
+      if (cur.x < 0) { cur.x = 0; dir = 1; }
+      if (cur.x + cur.w > W) { cur.x = W - cur.w; dir = -1; }
+    }
+
+    camY += (camTarget - camY) * Math.min(1, dt * 9);
+    flash = Math.max(0, flash - dt * 2.4);
+    shake = Math.max(0, shake - dt * 6);
+
+    var k, d;
+    for (k = debris.length - 1; k >= 0; k--) {
+      d = debris[k];
+      d.vy += 1500 * dt;
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      d.rot += d.rv * dt;
+      if (d.y + camY > H + 140) debris.splice(k, 1);
+    }
+    for (k = parts.length - 1; k >= 0; k--) {
+      var p = parts[k];
+      p.vy += 900 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.life -= dt;
+      if (p.life <= 0) parts.splice(k, 1);
+    }
+  }
+
+  function draw() {
+    var g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#0b0b15');
+    g.addColorStop(0.55, '#08080f');
+    g.addColorStop(1, '#04040a');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    // glow behind the tower
+    var gy = Math.min(H * 0.9, camY + 30);
+    var rg = ctx.createRadialGradient(W / 2, gy, 0, W / 2, gy, Math.max(W, H) * 0.75);
+    rg.addColorStop(0, 'rgba(60,150,255,0.16)');
+    rg.addColorStop(0.5, 'rgba(40,90,200,0.06)');
+    rg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = rg;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.save();
+    if (shake > 0) {
+      ctx.translate((Math.random() - 0.5) * shake * 10, (Math.random() - 0.5) * shake * 10);
+    }
+
+    // placed blocks
+    for (var k = 0; k < blocks.length; k++) {
+      var b = blocks[k];
+      var sy = b.y + camY;
+      if (sy > H + 40 || sy + BH < -60) continue;
+      paintBlock(b.x, sy, b.w, BH, b.hue, 1);
+    }
+
+    // debris (world coords, rotated)
+    for (k = 0; k < debris.length; k++) {
+      var d = debris[k];
+      var dsy = d.y + camY;
+      if (dsy > H + 80 || dsy < -80) continue;
+      ctx.save();
+      ctx.translate(d.x + d.w / 2, dsy + BH / 2);
+      ctx.rotate(d.rot);
+      ctx.globalAlpha = 0.85;
+      paintBlock(-d.w / 2, -BH / 2, d.w, BH, d.hue, 0.75);
+      ctx.restore();
+    }
+
+    // moving block
+    if (cur && !over) {
+      var csy = cur.y + camY;
+      ctx.save();
+      ctx.shadowColor = 'hsla(' + cur.hue + ',100%,65%,0.9)';
+      ctx.shadowBlur = 24;
+      paintBlock(cur.x, csy, cur.w, BH, cur.hue, 1);
+      ctx.restore();
+
+      // guide line down to the block below
+      var below = blocks[blocks.length - 1];
+      ctx.save();
+      ctx.strokeStyle = 'hsla(' + cur.hue + ',90%,70%,0.28)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 5]);
+      ctx.beginPath();
+      ctx.moveTo(cur.x + cur.w / 2, csy + BH);
+      ctx.lineTo(cur.x + cur.w / 2, below.y + camY + BH);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // particles
+    for (k = 0; k < parts.length; k++) {
+      var p = parts[k];
+      var a = Math.max(0, p.life / p.max);
+      ctx.fillStyle = 'hsla(' + p.hue + ',100%,72%,' + a + ')';
+      var s = 1.5 + a * 2.5;
+      ctx.fillRect(p.x - s / 2, p.y + camY - s / 2, s, s);
+    }
+
+    ctx.restore();
+
+    if (flash > 0) {
+      ctx.fillStyle = 'rgba(255,255,255,' + (flash * 0.07) + ')';
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+
+  var lastT = 0;
+  function loop(ts) {
+    if (!lastT) lastT = ts;
+    var dt = Math.min(0.05, (ts - lastT) / 1000);
+    lastT = ts;
+    update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  function tap(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    if (over) return;
+    if (navigator.vibrate) { try { navigator.vibrate(8); } catch (er) {} }
+    place();
+  }
+
+  c.addEventListener('pointerdown', tap, { passive: false });
+  c.addEventListener('touchstart', function (e) { e.preventDefault(); }, { passive: false });
+
+  window.addEventListener('keydown', function (e) {
+    if (e.code === 'Space' || e.code === 'Enter' || e.code === 'ArrowUp') {
+      e.preventDefault();
+      if (over) reset(); else place();
+    }
+  });
+
+  document.getElementById('again').addEventListener('click', function (e) {
+    e.stopPropagation();
+    reset();
+  });
+
+  document.getElementById('share').addEventListener('click', function (e) {
+    e.stopPropagation();
+    var url = location.href.split('#')[0];
+    var text = 'СТАК — башня на ловкость. Мой рекорд: ' + best + '. А твой?';
+    var link = 'https://t.me/share/url?url=' + encodeURIComponent(url) + '&text=' + encodeURIComponent(text);
+    if (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.openTelegramLink) {
+      window.Telegram.WebApp.openTelegramLink(link);
+    } else {
+      window.open(link, '_blank');
+    }
+  });
+
+  var rt = null;
+  function onResize() {
+    clearTimeout(rt);
+    rt = setTimeout(function () {
+      var wasStarted = started, wasOver = over;
+      var oldScore = score;
+      layout();
+      if (!wasStarted && !wasOver) { reset(); return; }
+      camTarget = H * 0.42 + (blocks.length - 1) * BH;
+      camY = camTarget;
+      elScore.textContent = String(oldScore);
+    }, 140);
+  }
+  window.addEventListener('resize', onResize);
+  window.addEventListener('orientationchange', onResize);
+
+  // Telegram Mini App niceties, harmless in a plain browser
+  try {
+    if (window.Telegram && window.Telegram.WebApp) {
+      var wa = window.Telegram.WebApp;
+      wa.ready();
+      if (wa.expand) wa.expand();
+      if (wa.setHeaderColor) wa.setHeaderColor('#07070d');
+      if (wa.setBackgroundColor) wa.setBackgroundColor('#07070d');
+      if (wa.disableVerticalSwipes) wa.disableVerticalSwipes();
+    }
+  } catch (e) {}
+
+  layout();
+  reset();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
