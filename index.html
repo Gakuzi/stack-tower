@@ -8,6 +8,7 @@
 <meta property="og:description" content="Один тап — один блок. Проверь, какая у тебя точность.">
 <meta name="description" content="СТАК — башня на ловкость. Один тап, бесконечная высота.">
 <title>СТАК — башня</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2307070d'/%3E%3Crect x='12' y='40' width='40' height='9' rx='2' fill='%235ad1ff'/%3E%3Crect x='16' y='29' width='32' height='9' rx='2' fill='%234fb0e6'/%3E%3Crect x='20' y='18' width='24' height='9' rx='2' fill='%233b8fbf'/%3E%3C/svg%3E">
 <style>
   :root { color-scheme: dark; }
@@ -410,8 +411,8 @@
 
   document.getElementById('share').addEventListener('click', function (e) {
     e.stopPropagation();
-    var url = location.href.split('#')[0];
-    var text = 'СТАК — башня на ловкость. Мой рекорд: ' + best + '. А твой?';
+    var url = 'https://t.me/stak_game_bot/stak';
+    var text = 'СТАК — башня. Мой рекорд: ' + best + '. Играется прямо в Telegram, ставить ничего не надо.';
     var link = 'https://t.me/share/url?url=' + encodeURIComponent(url) + '&text=' + encodeURIComponent(text);
     if (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.openTelegramLink) {
       window.Telegram.WebApp.openTelegramLink(link);
